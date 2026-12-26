@@ -1,0 +1,51 @@
+﻿name: Lead Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Which step to run"
+        required: true
+        default: "leads_and_score"
+        type: choice
+        options:
+          - score_only
+          - leads_and_score
+          - all_check
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run pipeline
+        env:
+          GOOGLE_PLACES_KEY: ${{ secrets.GOOGLE_PLACES_KEY }}
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -e
+          if [ "$STAGE" = "leads_and_score" ]; then
+            python -u leads.py
+          fi
+          python -u score.py
+          python -u check.py
+
+      - name: Upload CSV artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lead-pipeline-outputs-${{ github.run_id }}
+          path: |
+            leads.csv
+            scored.csv
+            scored_ranked.csv
+          if-no-files-found: ignore
