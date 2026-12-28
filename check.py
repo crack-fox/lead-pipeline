@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 import sys
 from collections import Counter
 
@@ -35,7 +35,7 @@ def main() -> int:
         print("FAIL: scored.csv not found")
         return 1
 
-    issues = validate_scored_v2()
+    v2_issues = validate_scored_v2()
     if not rows:
         issues.append("File is empty")
 
@@ -73,6 +73,7 @@ def main() -> int:
         print(f"  {k}: {dist[k]}")
     print(f"No-site leads: {sum(1 for r in rows if (r.get('has_site') or '').strip() == 'False')}")
 
+    issues = list(v2_issues)
     if issues:
         print(f"FAIL: {len(issues)} issues")
         for item in issues[:20]:

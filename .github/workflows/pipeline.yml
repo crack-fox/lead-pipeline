@@ -30,9 +30,12 @@ jobs:
             scored.csv
             scored_v2.csv
             scored_ranked.csv
-          key: lead-pipeline-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: lead-pipeline-${{ github.ref_name }}-${{ inputs.stage }}-${{ github.run_id }}
           restore-keys: |
-            lead-pipeline-${{ github.ref }}-
+            lead-pipeline-${{ github.ref_name }}-discover-
+            lead-pipeline-${{ github.ref_name }}-score-
+            lead-pipeline-${{ github.ref_name }}-rescore-
+            lead-pipeline-${{ github.ref_name }}-
 
       - uses: actions/setup-python@v5
         with:
