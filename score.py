@@ -16,9 +16,8 @@ def load_details_cache(cache_path=DETAILS_CACHE_FILE):
         return cache
     try:
         with open(p, mode="r", encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-                details_cache = load_details_cache()
-for row in reader:
+            details_cache = load_details_cache()
+            for row in csv.DictReader(f):
                 pid = row.get("place_id")
                 if pid:
                     cache[pid] = row
@@ -36,36 +35,6 @@ def save_details_cache(cache, cache_path=DETAILS_CACHE_FILE):
                 writer.writerow(row)
     except Exception as e:
         print(f"[!] Warning writing {cache_path}: {e}")
-import os
-import time
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-import requests
-
-KEY = os.environ["GOOGLE_PLACES_KEY"]
-LIMIT = 50
-SUMMARY_EVERY = 5
-FIELDNAMES = [
-    "place_id",
-    "partial_score",
-    "has_site",
-    "psi",
-    "low_reviews_flag",
-    "strong_reviews_flag",
-    "viewport",
-    "schema",
-    "builder",
-]
-
-
-def clean_url(url: str) -> str:
-    parts = urlsplit(url.strip())
-    q = [
-        (k, v)
-        for k, v in parse_qsl(parts.query, keep_blank_values=True)
-        if not k.lower().startswith("utm_")
-    ]
-    return urlunsplit((parts.scheme or "https", parts.netloc, parts.path, urlencode(q), ""))
-
 
 def get_details(pid: str) -> dict:
     r = requests.get(
@@ -163,6 +132,7 @@ def parse_args():
 
 def _read_existing():
     try:
+        save_details_cache(details_cache)
         with open("scored.csv", newline="", encoding="utf-8") as src:
             return {
                 (row.get("place_id") or "").strip(): row
@@ -258,23 +228,22 @@ def main():
             )
             strong_reviews = int(
 
-        # --- sidecar cache entry ---
-        raw_name = details.get("displayName", {}) if isinstance(details, dict) else {}
-        biz_name = raw_name.get("text", "") if isinstance(raw_name, dict) else str(raw_name or "")
-        biz_phone = details.get("nationalPhoneNumber", "") or details.get("internationalPhoneNumber", "") if isinstance(details, dict) else ""
-        biz_address = details.get("formattedAddress", "") if isinstance(details, dict) else ""
+            # Record details sidecar cache
+            raw_name = details.get("displayName", {}) if isinstance(details, dict) else {}
+            biz_name = raw_name.get("text", "") if isinstance(raw_name, dict) else str(raw_name or "")
+            biz_phone = (details.get("nationalPhoneNumber") or details.get("internationalPhoneNumber") or "") if isinstance(details, dict) else ""
+            biz_address = (details.get("formattedAddress") or "") if isinstance(details, dict) else ""
 
-        details_cache[pid] = {
-            "place_id": pid,
-            "name": biz_name,
-            "phone": biz_phone,
-            "website": site,
-            "address": biz_address,
-            "rating": str(rating) if rating is not None else "",
-            "user_rating_count": str(reviews) if reviews is not None else "",
-            "strong_reviews_flag": "True" if strong_reviews else "False"
-        }
-
+            details_cache[pid] = {
+                "place_id": pid,
+                "name": biz_name,
+                "phone": biz_phone,
+                "website": site,
+                "address": biz_address,
+                "rating": str(rating) if rating is not None else "",
+                "user_rating_count": str(reviews) if reviews is not None else "",
+                "strong_reviews_flag": "True" if strong_reviews else "False"
+            }
 
             records[pid] = {
                 "place_id": pid,
@@ -336,4 +305,3 @@ def main():
 if __name__ == "__main__":
     main()
     if 'details_cache' in locals():
-        save_details_cache(details_cache)
