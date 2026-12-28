@@ -1,5 +1,40 @@
 import argparse
 import csv
+
+from pathlib import Path
+
+DETAILS_CACHE_FILE = "details_cache.csv"
+DETAILS_CACHE_FIELDS = [
+    "place_id", "name", "phone", "website", "address",
+    "rating", "user_rating_count", "strong_reviews_flag"
+]
+
+def load_details_cache(cache_path=DETAILS_CACHE_FILE):
+    cache = {}
+    p = Path(cache_path)
+    if not p.exists():
+        return cache
+    try:
+        with open(p, mode="r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                pid = row.get("place_id")
+                if pid:
+                    cache[pid] = row
+    except Exception as e:
+        print(f"[!] Warning reading {cache_path}: {e}")
+    return cache
+
+def save_details_cache(cache, cache_path=DETAILS_CACHE_FILE):
+    p = Path(cache_path)
+    try:
+        with open(p, mode="w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=DETAILS_CACHE_FIELDS, extrasaction="ignore")
+            writer.writeheader()
+            for row in cache.values():
+                writer.writerow(row)
+    except Exception as e:
+        print(f"[!] Warning writing {cache_path}: {e}")
 import os
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -36,7 +71,7 @@ def get_details(pid: str) -> dict:
         f"https://places.googleapis.com/v1/places/{pid}",
         headers={
             "X-Goog-Api-Key": KEY,
-            "X-Goog-FieldMask": "id,websiteUri,rating,userRatingCount,businessStatus",
+            "X-Goog-FieldMask": "id,displayName,formattedAddress,nationalPhoneNumber,websiteUri,rating,userRatingCount,businessStatus",
         },
         timeout=30,
     )
@@ -221,6 +256,26 @@ def main():
                 (reviews is None or reviews < 15) or (rating is None or rating < 4.0)
             )
             strong_reviews = int(
+
+        # --- sidecar cache entry ---
+        if 'details_cache' not in locals():
+            details_cache = load_details_cache()
+
+        raw_name = details.get("displayName", {})
+        biz_name = raw_name.get("text", "") if isinstance(raw_name, dict) else str(raw_name or "")
+        biz_phone = details.get("nationalPhoneNumber", "") or details.get("internationalPhoneNumber", "")
+        biz_address = details.get("formattedAddress", "")
+
+        details_cache[pid] = {
+            "place_id": pid,
+            "name": biz_name,
+            "phone": biz_phone,
+            "website": site,
+            "address": biz_address,
+            "rating": rating if rating is not None else "",
+            "user_rating_count": reviews if reviews is not None else "",
+            "strong_reviews_flag": "True" if strong_reviews else "False"
+        }
                 reviews is not None
                 and rating is not None
                 and reviews >= 50
@@ -298,3 +353,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+    if 'details_cache' in locals():
+        save_details_cache(details_cache)
