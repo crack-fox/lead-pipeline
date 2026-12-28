@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,3 +44,46 @@ class TestRankV2(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_merge_with_details_cache_populates_missing_fields(self):
+        from rank_v2 import merge_with_details_cache
+        record = {"place_id": "pid_1", "name": "", "phone": ""}
+        cache_row = {
+            "place_id": "pid_1",
+            "name": "Acme Plumbing",
+            "phone": "0400123456",
+            "website": "https://acme.example.com",
+            "address": "123 Test St",
+            "strong_reviews_flag": "True"
+        }
+        merged = merge_with_details_cache(record, cache_row)
+        self.assertEqual(merged["name"], "Acme Plumbing")
+        self.assertEqual(merged["phone"], "0400123456")
+        self.assertEqual(merged["website"], "https://acme.example.com")
+        self.assertEqual(merged["address"], "123 Test St")
+        self.assertEqual(merged["strong_reviews_flag"], "True")
+
+    def test_merge_with_details_cache_preserves_existing_fields(self):
+        from rank_v2 import merge_with_details_cache
+        record = {
+            "place_id": "pid_2",
+            "name": "Existing Name",
+            "phone": "0299999999",
+            "website": "https://existing.example.com",
+            "strong_reviews_flag": "False"
+        }
+        cache_row = {
+            "place_id": "pid_2",
+            "name": "Cache Name",
+            "phone": "0400000000",
+            "website": "https://cache.example.com",
+            "address": "456 Cache St",
+            "strong_reviews_flag": "True"
+        }
+        merged = merge_with_details_cache(record, cache_row)
+        self.assertEqual(merged["name"], "Existing Name")
+        self.assertEqual(merged["phone"], "0299999999")
+        self.assertEqual(merged["website"], "https://existing.example.com")
+        self.assertEqual(merged["address"], "456 Cache St")
+        self.assertEqual(merged["strong_reviews_flag"], "False")

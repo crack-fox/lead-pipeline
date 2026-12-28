@@ -1,5 +1,37 @@
-﻿import argparse
+
+def merge_with_details_cache(record, cache_row):
+    """Fill missing contact and strong_reviews fields from sidecar cache."""
+    if not cache_row:
+        return record
+    for field in ("name", "phone", "website", "address"):
+        if not record.get(field) and cache_row.get(field):
+            record[field] = cache_row[field]
+    if "strong_reviews_flag" not in record or record.get("strong_reviews_flag") in ("", None):
+        if cache_row.get("strong_reviews_flag") is not None:
+            record["strong_reviews_flag"] = cache_row["strong_reviews_flag"]
+    return record
+
+import argparse
 import csv
+from pathlib import Path
+
+DETAILS_CACHE_FILE = "details_cache.csv"
+
+def load_details_cache(cache_path=DETAILS_CACHE_FILE):
+    cache = {}
+    p = Path(cache_path)
+    if not p.exists():
+        return cache
+    try:
+        with open(p, mode="r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                pid = row.get("place_id")
+                if pid:
+                    cache[pid] = row
+    except Exception as e:
+        print(f"[!] Warning reading {cache_path}: {e}")
+    return cache
 from pathlib import Path
 
 FIELDNAMES = [
