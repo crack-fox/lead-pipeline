@@ -1,4 +1,4 @@
-﻿name: Lead Pipeline
+name: Lead Pipeline
 
 on:
   workflow_dispatch:
@@ -63,6 +63,17 @@ jobs:
               ;;
             *) echo "Unsupported stage: $STAGE"; exit 1 ;;
           esac
+
+      - name: Rank leads into outreach queue (v2)
+        run: python rank_v2.py
+
+      - name: Upload Outreach Queue Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outreach-queue-v2
+          path: outreach_queue_v2.csv
+          if-no-files-found: warn
 
       - name: Upload CSV artifacts
         if: always()
