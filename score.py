@@ -226,9 +226,8 @@ def main():
             low_reviews = int(
                 (reviews is None or reviews < 15) or (rating is None or rating < 4.0)
             )
-            strong_reviews = int(
-
-            # Record details sidecar cache
+            strong_reviews = bool((reviews or 0) >= 50 and (rating or 0) >= 4.5)
+# Record details sidecar cache
             raw_name = details.get("displayName", {}) if isinstance(details, dict) else {}
             biz_name = raw_name.get("text", "") if isinstance(raw_name, dict) else str(raw_name or "")
             biz_phone = (details.get("nationalPhoneNumber") or details.get("internationalPhoneNumber") or "") if isinstance(details, dict) else ""
