@@ -6,12 +6,14 @@ on:
       stage:
         description: "Which step to run"
         required: true
-        default: "leads_and_score"
+        default: "all"
         type: choice
         options:
-          - score_only
-          - leads_and_score
-          - all_check
+          - discover
+          - score
+          - rescore
+          - check
+          - all
 
 jobs:
   run-pipeline:
@@ -19,6 +21,21 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore pipeline CSVs
+        uses: actions/cache@v4
+        with:
+          path: |
+            leads.csv
+            scored.csv
+            scored_v2.csv
+            scored_ranked.csv
+          key: lead-pipeline-${{ github.ref_name }}-${{ inputs.stage }}-${{ github.run_id }}
+          restore-keys: |
+            lead-pipeline-${{ github.ref_name }}-discover-
+            lead-pipeline-${{ github.ref_name }}-score-
+            lead-pipeline-${{ github.ref_name }}-rescore-
+            lead-pipeline-${{ github.ref_name }}-
 
       - uses: actions/setup-python@v5
         with:
@@ -33,11 +50,19 @@ jobs:
           STAGE: ${{ inputs.stage }}
         run: |
           set -e
-          if [ "$STAGE" = "leads_and_score" ]; then
-            python -u leads.py
-          fi
-          python -u score.py
-          python -u check.py
+          case "$STAGE" in
+            discover) python -u leads.py ;;
+            score) python -u score.py ;;
+            rescore) python -u rescore.py ;;
+            check) python -u check.py ;;
+            all)
+              python -u leads.py
+              python -u score.py
+              python -u rescore.py
+              python -u check.py
+              ;;
+            *) echo "Unsupported stage: $STAGE"; exit 1 ;;
+          esac
 
       - name: Upload CSV artifacts
         if: always()
@@ -47,5 +72,6 @@ jobs:
           path: |
             leads.csv
             scored.csv
+            scored_v2.csv
             scored_ranked.csv
           if-no-files-found: ignore

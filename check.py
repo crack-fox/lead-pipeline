@@ -1,8 +1,29 @@
-﻿import csv
+import csv
 import sys
 from collections import Counter
 
 VALID_SCORES = {0, 10, 20, 30, 40}
+
+
+def validate_scored_v2(path: str = "scored_v2.csv") -> list[str]:
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+
+    issues = []
+    for row in rows:
+        pid = (row.get("place_id") or "").strip() or "scored_v2.csv"
+        score_raw = (row.get("score_v2_a") or "").strip()
+        if not score_raw.isdigit():
+            issues.append(f"{pid}: non-numeric score_v2_a")
+        elif not 0 <= int(score_raw) <= 70:
+            issues.append(f"{pid}: invalid score_v2_a {score_raw}")
+        segment = (row.get("segment") or "").strip()
+        if segment not in {"A", "B", ""}:
+            issues.append(f"{pid}: invalid segment {segment}")
+    return issues
 
 
 def main() -> int:
@@ -14,7 +35,7 @@ def main() -> int:
         print("FAIL: scored.csv not found")
         return 1
 
-    issues = []
+    v2_issues = validate_scored_v2()
     if not rows:
         issues.append("File is empty")
 
@@ -52,6 +73,7 @@ def main() -> int:
         print(f"  {k}: {dist[k]}")
     print(f"No-site leads: {sum(1 for r in rows if (r.get('has_site') or '').strip() == 'False')}")
 
+    issues = list(v2_issues)
     if issues:
         print(f"FAIL: {len(issues)} issues")
         for item in issues[:20]:
