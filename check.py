@@ -5,6 +5,27 @@ from collections import Counter
 VALID_SCORES = {0, 10, 20, 30, 40}
 
 
+def validate_scored_v2(path: str = "scored_v2.csv") -> list[str]:
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+
+    issues = []
+    for row in rows:
+        pid = (row.get("place_id") or "").strip() or "scored_v2.csv"
+        score_raw = (row.get("score_v2_a") or "").strip()
+        if not score_raw.isdigit():
+            issues.append(f"{pid}: non-numeric score_v2_a")
+        elif not 0 <= int(score_raw) <= 70:
+            issues.append(f"{pid}: invalid score_v2_a {score_raw}")
+        segment = (row.get("segment") or "").strip()
+        if segment not in {"A", "B", ""}:
+            issues.append(f"{pid}: invalid segment {segment}")
+    return issues
+
+
 def main() -> int:
     path = "scored.csv"
     try:
@@ -14,7 +35,7 @@ def main() -> int:
         print("FAIL: scored.csv not found")
         return 1
 
-    issues = []
+    issues = validate_scored_v2()
     if not rows:
         issues.append("File is empty")
 

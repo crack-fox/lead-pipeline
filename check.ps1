@@ -17,6 +17,17 @@ foreach ($r in $rows) {
     if ($hasSite -and $s -gt 20) { $issues += "$($r.place_id): has site but score $s" }
 }
 
+if (Test-Path .\scored_v2.csv) {
+    foreach ($r in (Import-Csv .\scored_v2.csv)) {
+        if ($r.score_v2_a -notmatch '^\d+$' -or [int]$r.score_v2_a -gt 70) {
+            $issues += "$($r.place_id): invalid score_v2_a $($r.score_v2_a)"
+        }
+        if ($r.segment -notin @('A', 'B', '')) {
+            $issues += "$($r.place_id): invalid segment $($r.segment)"
+        }
+    }
+}
+
 $dist = $rows | Group-Object partial_score | Sort-Object Name
 $unique = ($dist | Measure-Object).Count
 if ($rows.Count -ge 10 -and $unique -eq 1) { $issues += "All scores identical, likely a bug" }

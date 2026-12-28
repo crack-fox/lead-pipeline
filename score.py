@@ -1,3 +1,4 @@
+import argparse
 import csv
 import os
 import time
@@ -7,6 +8,17 @@ import requests
 KEY = os.environ["GOOGLE_PLACES_KEY"]
 LIMIT = 50
 SUMMARY_EVERY = 5
+FIELDNAMES = [
+    "place_id",
+    "partial_score",
+    "has_site",
+    "psi",
+    "low_reviews_flag",
+    "strong_reviews_flag",
+    "viewport",
+    "schema",
+    "builder",
+]
 
 
 def clean_url(url: str) -> str:
@@ -88,13 +100,105 @@ def fmt_sec(sec: float) -> str:
     return f"{m}m{s:02d}s"
 
 
-def main():
-    with open("leads.csv", newline="", encoding="utf-8") as src:
-        rows = [r for r in csv.DictReader(src) if (r.get("place_id") or "").strip()][:LIMIT]
+def parse_args():
+    parser = argparse.ArgumentParser(description="Score lead place IDs.")
+    parser.add_argument(
+        "--skip-existing",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Skip place IDs already present in scored.csv (default: enabled).",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=LIMIT,
+        help=f"Maximum leads to score (default: {LIMIT}).",
+    )
+    parser.add_argument(
+        "--retry-blank-psi",
+        action="store_true",
+        help="Retry PageSpeed for existing rows whose PSI value is blank.",
+    )
+    args = parser.parse_args()
+    if args.limit < 0:
+        parser.error("--limit must be zero or greater")
+    return args
 
-    total = len(rows)
+
+def _read_existing():
+    try:
+        with open("scored.csv", newline="", encoding="utf-8") as src:
+            return {
+                (row.get("place_id") or "").strip(): row
+                for row in csv.DictReader(src)
+                if (row.get("place_id") or "").strip()
+            }
+    except FileNotFoundError:
+        return {}
+
+
+def _partial_score(has_site, psi_value, low_reviews):
+    score = 0 if has_site else 30
+    if psi_value is not None and psi_value < 50:
+        score += 10
+    if low_reviews:
+        score += 10
+    return score
+
+
+def _retry_psi(row):
+    if (row.get("has_site") or "").strip().lower() != "true":
+        return False
+    details = get_details(row["place_id"])
+    site = details.get("websiteUri")
+    if not site:
+        row["has_site"] = False
+        row["psi"] = ""
+        row["viewport"] = ""
+        row["schema"] = ""
+        row["builder"] = ""
+        row["partial_score"] = _partial_score(
+            False, None, (row.get("low_reviews_flag") or "").strip() == "1"
+        )
+        return True
+
+    psi_value = psi_mobile(site)
+    if psi_value is not None:
+        row["psi"] = psi_value
+    low_reviews = (row.get("low_reviews_flag") or "").strip() == "1"
+    row["partial_score"] = _partial_score(
+        True, psi_value, low_reviews
+    )
+    return psi_value is not None
+
+
+def main():
+    args = parse_args()
+    with open("leads.csv", newline="", encoding="utf-8") as src:
+        rows = [
+            r for r in csv.DictReader(src)
+            if (r.get("place_id") or "").strip()
+        ][:args.limit]
+
+    existing = _read_existing()
+    records = dict(existing)
+    lead_ids = list(dict.fromkeys(r["place_id"].strip() for r in rows))
+    process_ids = [
+        pid for pid in lead_ids
+        if not (args.skip_existing and pid in existing)
+    ]
+
+    retries = []
+    if args.retry_blank_psi:
+        retries = [
+            pid for pid in lead_ids
+            if pid in existing
+            and (existing[pid].get("psi") or "").strip() == ""
+            and (existing[pid].get("has_site") or "").strip().lower() == "true"
+        ]
+    total = len(process_ids) + len(retries)
     if total == 0:
-        print("No place_ids found in leads.csv", flush=True)
+        print("No leads need scoring or PSI retry.", flush=True)
         return
 
     start = time.monotonic()
@@ -106,94 +210,88 @@ def main():
 
     print(f"Starting score.py for {total} leads...", flush=True)
 
-    with open("scored.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow([
-            "place_id",
-            "partial_score",
-            "has_site",
-            "psi",
-            "low_reviews_flag",
-            "viewport",
-            "schema",
-            "builder",
-        ])
-        f.flush()
-
-        for idx, row in enumerate(rows, start=1):
-            pid = row["place_id"].strip()
-            t0 = time.monotonic()
-            try:
-                d = get_details(pid)
-                site = d.get("websiteUri")
-                reviews = d.get("userRatingCount")
-                rating = d.get("rating")
-                low_reviews = int(
-                    (reviews is None or reviews < 15) or (rating is None or rating < 4.0)
-                )
-
-                score = 0
-                psi_out = ""
-                sig = {"viewport": "", "schema": "", "builder": ""}
-
-                if not site:
-                    score += 30
-                    no_site += 1
-                    status_tag = "no_site"
+    for idx, pid in enumerate(process_ids, start=1):
+        t0 = time.monotonic()
+        try:
+            details = get_details(pid)
+            site = details.get("websiteUri")
+            reviews = details.get("userRatingCount")
+            rating = details.get("rating")
+            low_reviews = int(
+                (reviews is None or reviews < 15) or (rating is None or rating < 4.0)
+            )
+            strong_reviews = int(
+                reviews is not None
+                and rating is not None
+                and reviews >= 50
+                and rating >= 4.5
+            )
+            psi_value = None
+            signals = {"viewport": "", "schema": "", "builder": ""}
+            if site:
+                psi_value = psi_mobile(site)
+                signals = html_signals(site)
+                if psi_value is None:
+                    psi_fail += 1
                 else:
-                    psi_val = psi_mobile(site)
-                    if psi_val is None:
-                        psi_fail += 1
-                        psi_out = ""
-                    else:
-                        psi_ok += 1
-                        psi_out = psi_val
-                        if psi_val < 50:
-                            score += 10
-                    sig = html_signals(site)
-                    status_tag = f"psi={psi_out if psi_out != '' else 'ERR'}"
+                    psi_ok += 1
+            else:
+                no_site += 1
 
-                if low_reviews:
-                    score += 10
+            score = _partial_score(bool(site), psi_value, low_reviews)
+            records[pid] = {
+                "place_id": pid,
+                "partial_score": score,
+                "has_site": bool(site),
+                "psi": "" if psi_value is None else psi_value,
+                "low_reviews_flag": low_reviews,
+                "strong_reviews_flag": strong_reviews,
+                **signals,
+            }
+            written += 1
+            status_tag = "no_site" if not site else f"psi={psi_value if psi_value is not None else 'ERR'}"
+            print(
+                f"[{idx}/{total}] {pid[:18]}... score={score} {status_tag} "
+                f"({time.monotonic() - t0:.1f}s)",
+                flush=True,
+            )
+        except Exception as e:
+            skipped += 1
+            print(
+                f"[{idx}/{total}] SKIP {pid[:18]}... "
+                f"({time.monotonic() - t0:.1f}s) {str(e)[:90]}",
+                flush=True,
+            )
 
-                w.writerow([
-                    pid,
-                    score,
-                    bool(site),
-                    psi_out,
-                    low_reviews,
-                    sig["viewport"],
-                    sig["schema"],
-                    sig["builder"],
-                ])
-                f.flush()
+        if idx % SUMMARY_EVERY == 0 or idx == total:
+            elapsed = time.monotonic() - start
+            avg = elapsed / idx
+            eta = avg * (total - idx)
+            print(
+                f"--- SUMMARY {idx}/{total} | elapsed={fmt_sec(elapsed)} | "
+                f"eta={fmt_sec(eta)} | written={written} skipped={skipped} "
+                f"no_site={no_site} psi_ok={psi_ok} psi_fail={psi_fail} ---",
+                flush=True,
+            )
+        if idx < total:
+            time.sleep(1)
+
+    for idx, pid in enumerate(retries, start=len(process_ids) + 1):
+        try:
+            if _retry_psi(records[pid]):
                 written += 1
-                dt = time.monotonic() - t0
-                print(
-                    f"[{idx}/{total}] {pid[:18]}... score={score} {status_tag} ({dt:.1f}s)",
-                    flush=True,
-                )
-            except Exception as e:
-                skipped += 1
-                dt = time.monotonic() - t0
-                print(
-                    f"[{idx}/{total}] SKIP {pid[:18]}... ({dt:.1f}s) {str(e)[:90]}",
-                    flush=True,
-                )
+                print(f"[{idx}/{total}] Retried PSI for {pid[:18]}...", flush=True)
+            else:
+                psi_fail += 1
+                print(f"[{idx}/{total}] PSI still blank for {pid[:18]}...", flush=True)
+        except Exception as e:
+            skipped += 1
+            print(f"[{idx}/{total}] PSI retry failed for {pid[:18]}: {str(e)[:90]}", flush=True)
 
-            if idx % SUMMARY_EVERY == 0 or idx == total:
-                elapsed = time.monotonic() - start
-                avg = elapsed / idx
-                eta = avg * (total - idx)
-                print(
-                    f"--- SUMMARY {idx}/{total} | elapsed={fmt_sec(elapsed)} | "
-                    f"eta={fmt_sec(eta)} | written={written} skipped={skipped} "
-                    f"no_site={no_site} psi_ok={psi_ok} psi_fail={psi_fail} ---",
-                    flush=True,
-                )
-
-            if idx < total:
-                time.sleep(1)
+    with open("scored.csv", "w", newline="", encoding="utf-8") as out:
+        writer = csv.DictWriter(out, fieldnames=FIELDNAMES)
+        writer.writeheader()
+        writer.writerows(records.values())
 
     print("done", flush=True)
 
