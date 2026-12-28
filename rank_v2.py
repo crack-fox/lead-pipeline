@@ -110,7 +110,7 @@ def build_queue(
     scored_path: Path = Path("scored.csv"),
     scored_v2_path: Path = Path("scored_v2.csv"),
     cache_path: Path = Path(DETAILS_CACHE_FILE),
-    seeds_path: Path = Path(\"enrich_seeds.csv\"),
+    seeds_path: Path = Path("enrich_seeds.csv"),
 ) -> list[dict]:
     leads = _load_by_place_id(leads_path)
     scored = _load_by_place_id(scored_path)
