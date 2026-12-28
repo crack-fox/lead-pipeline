@@ -1,7 +1,26 @@
 import argparse
 import csv
-
+import os
+import time
 from pathlib import Path
+
+import requests
+
+KEY = os.environ.get("GOOGLE_PLACES_KEY", "")
+LIMIT = 500
+SUMMARY_EVERY = 10
+
+FIELDNAMES = [
+    "place_id",
+    "partial_score",
+    "has_site",
+    "psi",
+    "low_reviews_flag",
+    "strong_reviews_flag",
+    "viewport",
+    "schema",
+    "builder",
+]
 
 DETAILS_CACHE_FILE = "details_cache.csv"
 DETAILS_CACHE_FIELDS = [
@@ -16,7 +35,6 @@ def load_details_cache(cache_path=DETAILS_CACHE_FILE):
         return cache
     try:
         with open(p, mode="r", encoding="utf-8-sig", newline="") as f:
-            details_cache = load_details_cache()
             for row in csv.DictReader(f):
                 pid = row.get("place_id")
                 if pid:
@@ -36,12 +54,68 @@ def save_details_cache(cache, cache_path=DETAILS_CACHE_FILE):
     except Exception as e:
         print(f"[!] Warning writing {cache_path}: {e}")
 
+def _number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+def extract_details_cache_row(place_id: str, details: dict) -> dict:
+    raw_name = details.get("displayName", "") if isinstance(details, dict) else ""
+    if isinstance(raw_name, dict):
+        name = raw_name.get("text") or ""
+    elif isinstance(raw_name, str):
+        name = raw_name
+    else:
+        name = ""
+
+    reviews = details.get("userRatingCount") if isinstance(details, dict) else None
+    rating = details.get("rating") if isinstance(details, dict) else None
+    phone = details.get("nationalPhoneNumber") or "" if isinstance(details, dict) else ""
+    website = details.get("websiteUri") or "" if isinstance(details, dict) else ""
+    address = details.get("formattedAddress") or "" if isinstance(details, dict) else ""
+    numeric_reviews = _number(reviews)
+    numeric_rating = _number(rating)
+    strong_reviews_flag = "1" if (
+        numeric_reviews is not None
+        and numeric_rating is not None
+        and numeric_reviews >= 50
+        and numeric_rating >= 4.5
+    ) else "0"
+
+    return {
+        "place_id": place_id,
+        "name": name,
+        "phone": phone,
+        "website": website,
+        "address": address,
+        "rating": str(rating) if rating is not None else "",
+        "user_rating_count": str(reviews) if reviews is not None else "",
+        "strong_reviews_flag": strong_reviews_flag,
+    }
+
+def build_details_cache_row(place_id: str, details: dict) -> dict:
+    return extract_details_cache_row(place_id, details)
+
+def details_cache_row(place_id: str, details: dict) -> dict:
+    return extract_details_cache_row(place_id, details)
+
+def upsert_details_cache(cache: dict, place_id: str, details: dict) -> dict:
+    cache[place_id] = extract_details_cache_row(place_id, details)
+    return cache
+
+def clean_url(url: str) -> str:
+    url = (url or "").strip()
+    if url and not url.startswith(("http://", "https://")):
+        return "https://" + url
+    return url
+
 def get_details(pid: str) -> dict:
     r = requests.get(
         f"https://places.googleapis.com/v1/places/{pid}",
         headers={
             "X-Goog-Api-Key": KEY,
-            "X-Goog-FieldMask": "id,displayName,formattedAddress,nationalPhoneNumber,websiteUri,rating,userRatingCount,businessStatus",
+            "X-Goog-FieldMask": "id,displayName,nationalPhoneNumber,formattedAddress,websiteUri,rating,userRatingCount,businessStatus",
         },
         timeout=30,
     )
@@ -132,7 +206,6 @@ def parse_args():
 
 def _read_existing():
     try:
-        save_details_cache(details_cache)
         with open("scored.csv", newline="", encoding="utf-8") as src:
             return {
                 (row.get("place_id") or "").strip(): row
@@ -152,10 +225,12 @@ def _partial_score(has_site, psi_value, low_reviews):
     return score
 
 
-def _retry_psi(row):
+def _retry_psi(row, details_cache=None):
     if (row.get("has_site") or "").strip().lower() != "true":
         return False
     details = get_details(row["place_id"])
+    if details_cache is not None:
+        upsert_details_cache(details_cache, row["place_id"], details)
     site = details.get("websiteUri")
     if not site:
         row["has_site"] = False
@@ -186,6 +261,7 @@ def main():
             if (r.get("place_id") or "").strip()
         ][:args.limit]
 
+    details_cache = load_details_cache()
     existing = _read_existing()
     records = dict(existing)
     lead_ids = list(dict.fromkeys(r["place_id"].strip() for r in rows))
@@ -205,6 +281,7 @@ def main():
     total = len(process_ids) + len(retries)
     if total == 0:
         print("No leads need scoring or PSI retry.", flush=True)
+        save_details_cache(details_cache)
         return
 
     start = time.monotonic()
@@ -227,22 +304,25 @@ def main():
                 (reviews is None or reviews < 15) or (rating is None or rating < 4.0)
             )
             strong_reviews = bool((reviews or 0) >= 50 and (rating or 0) >= 4.5)
-# Record details sidecar cache
-            raw_name = details.get("displayName", {}) if isinstance(details, dict) else {}
-            biz_name = raw_name.get("text", "") if isinstance(raw_name, dict) else str(raw_name or "")
-            biz_phone = (details.get("nationalPhoneNumber") or details.get("internationalPhoneNumber") or "") if isinstance(details, dict) else ""
-            biz_address = (details.get("formattedAddress") or "") if isinstance(details, dict) else ""
+            upsert_details_cache(details_cache, pid, details)
 
-            details_cache[pid] = {
-                "place_id": pid,
-                "name": biz_name,
-                "phone": biz_phone,
-                "website": site,
-                "address": biz_address,
-                "rating": str(rating) if rating is not None else "",
-                "user_rating_count": str(reviews) if reviews is not None else "",
-                "strong_reviews_flag": "True" if strong_reviews else "False"
-            }
+            if site:
+                psi_value = psi_mobile(site)
+                signals = html_signals(site)
+            else:
+                psi_value = None
+                no_site += 1
+                signals = {
+                    "viewport": "",
+                    "schema": "",
+                    "builder": "unreachable",
+                }
+            if psi_value is not None:
+                psi_ok += 1
+            elif site:
+                psi_fail += 1
+
+            score = _partial_score(bool(site), psi_value, bool(low_reviews))
 
             records[pid] = {
                 "place_id": pid,
@@ -283,7 +363,7 @@ def main():
 
     for idx, pid in enumerate(retries, start=len(process_ids) + 1):
         try:
-            if _retry_psi(records[pid]):
+            if _retry_psi(records[pid], details_cache):
                 written += 1
                 print(f"[{idx}/{total}] Retried PSI for {pid[:18]}...", flush=True)
             else:
@@ -298,10 +378,9 @@ def main():
         writer.writeheader()
         writer.writerows(records.values())
 
+    save_details_cache(details_cache)
     print("done", flush=True)
 
 
 if __name__ == "__main__":
     main()
-    if 'details_cache' in locals():
-        save_details_cache(details_cache)
