@@ -17,7 +17,8 @@ def load_details_cache(cache_path=DETAILS_CACHE_FILE):
     try:
         with open(p, mode="r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
-            for row in reader:
+                details_cache = load_details_cache()
+for row in reader:
                 pid = row.get("place_id")
                 if pid:
                     cache[pid] = row
@@ -258,13 +259,10 @@ def main():
             strong_reviews = int(
 
         # --- sidecar cache entry ---
-        if 'details_cache' not in locals():
-            details_cache = load_details_cache()
-
-        raw_name = details.get("displayName", {})
+        raw_name = details.get("displayName", {}) if isinstance(details, dict) else {}
         biz_name = raw_name.get("text", "") if isinstance(raw_name, dict) else str(raw_name or "")
-        biz_phone = details.get("nationalPhoneNumber", "") or details.get("internationalPhoneNumber", "")
-        biz_address = details.get("formattedAddress", "")
+        biz_phone = details.get("nationalPhoneNumber", "") or details.get("internationalPhoneNumber", "") if isinstance(details, dict) else ""
+        biz_address = details.get("formattedAddress", "") if isinstance(details, dict) else ""
 
         details_cache[pid] = {
             "place_id": pid,
@@ -272,28 +270,12 @@ def main():
             "phone": biz_phone,
             "website": site,
             "address": biz_address,
-            "rating": rating if rating is not None else "",
-            "user_rating_count": reviews if reviews is not None else "",
+            "rating": str(rating) if rating is not None else "",
+            "user_rating_count": str(reviews) if reviews is not None else "",
             "strong_reviews_flag": "True" if strong_reviews else "False"
         }
-                reviews is not None
-                and rating is not None
-                and reviews >= 50
-                and rating >= 4.5
-            )
-            psi_value = None
-            signals = {"viewport": "", "schema": "", "builder": ""}
-            if site:
-                psi_value = psi_mobile(site)
-                signals = html_signals(site)
-                if psi_value is None:
-                    psi_fail += 1
-                else:
-                    psi_ok += 1
-            else:
-                no_site += 1
 
-            score = _partial_score(bool(site), psi_value, low_reviews)
+
             records[pid] = {
                 "place_id": pid,
                 "partial_score": score,
