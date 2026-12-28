@@ -6,6 +6,10 @@ def merge_with_details_cache(record, cache_row):
     for field in ("name", "phone", "website", "address"):
         if not record.get(field) and cache_row.get(field):
             record[field] = cache_row[field]
+    if not record.get("suburb"):
+        suburb_val = cache_row.get("suburb") or cache_row.get("address", "")
+        if suburb_val:
+            record["suburb"] = suburb_val
     if "strong_reviews_flag" not in record or record.get("strong_reviews_flag") in ("", None):
         if cache_row.get("strong_reviews_flag") is not None:
             record["strong_reviews_flag"] = cache_row["strong_reviews_flag"]
@@ -79,10 +83,12 @@ def build_queue(
     leads_path: Path = Path("leads.csv"),
     scored_path: Path = Path("scored.csv"),
     scored_v2_path: Path = Path("scored_v2.csv"),
+    cache_path: Path = Path(DETAILS_CACHE_FILE),
 ) -> list[dict]:
     leads = _load_by_place_id(leads_path)
     scored = _load_by_place_id(scored_path)
     scored_v2 = _load_by_place_id(scored_v2_path)
+    details_cache = load_details_cache(cache_path)
 
     all_ids = list(dict.fromkeys([*scored_v2.keys(), *scored.keys(), *leads.keys()]))
     rows: list[dict] = []
@@ -101,9 +107,8 @@ def build_queue(
         partial = _int(s1.get("partial_score"))
         priority = score_b if segment == "B" else score_a
 
-        rows.append(
-            {
-                "segment": segment,
+        row = {
+            "segment": segment,
                 "priority_score": priority,
                 "score_v2_b": score_b,
                 "score_v2_a": score_a,
@@ -121,8 +126,9 @@ def build_queue(
                 "strong_reviews_flag": (s1.get("strong_reviews_flag") or "").strip(),
                 "low_reviews_flag": (s1.get("low_reviews_flag") or "").strip(),
                 "spam_act_status": "needs_review",
-            }
-        )
+        }
+        row = merge_with_details_cache(row, details_cache.get(pid))
+        rows.append(row)
 
     segment_order = {"B": 0, "A": 1}
     rows.sort(
@@ -145,11 +151,12 @@ def main() -> int:
     parser.add_argument("--leads", type=Path, default=Path("leads.csv"))
     parser.add_argument("--scored", type=Path, default=Path("scored.csv"))
     parser.add_argument("--scored-v2", type=Path, default=Path("scored_v2.csv"))
+    parser.add_argument("--cache", type=Path, default=Path(DETAILS_CACHE_FILE))
     parser.add_argument("--out", type=Path, default=Path("outreach_queue_v2.csv"))
     parser.add_argument("--limit", type=int, default=0, help="0 means all rows.")
     args = parser.parse_args()
 
-    rows = build_queue(args.leads, args.scored, args.scored_v2)
+    rows = build_queue(args.leads, args.scored, args.scored_v2, cache_path=args.cache)
     if args.limit > 0:
         rows = rows[: args.limit]
 
