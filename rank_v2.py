@@ -140,6 +140,7 @@ def build_queue(
 
 
 def main() -> int:
+    details_cache = load_details_cache()
     parser = argparse.ArgumentParser(description="Build Segment B / A outreach queue.")
     parser.add_argument("--leads", type=Path, default=Path("leads.csv"))
     parser.add_argument("--scored", type=Path, default=Path("scored.csv"))

@@ -304,3 +304,4 @@ def main():
 if __name__ == "__main__":
     main()
     if 'details_cache' in locals():
+        save_details_cache(details_cache)
