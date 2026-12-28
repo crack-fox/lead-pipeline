@@ -1,3 +1,4 @@
+import re
 
 def merge_with_details_cache(record, cache_row):
     """Fill missing contact and strong_reviews fields from sidecar cache."""
@@ -57,6 +58,9 @@ FIELDNAMES = [
     "builder",
     "strong_reviews_flag",
     "low_reviews_flag",
+    "abn",
+    "acn",
+    "abn_status",
     "spam_act_status",
 ]
 
@@ -79,16 +83,40 @@ def _load_by_place_id(path: Path) -> dict[str, dict]:
         }
 
 
+def extract_acn(abn: str) -> str:
+    """Extract 9-digit ACN from an 11-digit company ABN if valid."""
+    clean = re.sub(r"\D", "", str(abn or ""))
+    if len(clean) == 11:
+        return clean[2:]
+    return ""
+
+def load_enrich_seeds(seeds_path: Path = Path("enrich_seeds.csv")) -> dict[str, dict]:
+    if not seeds_path.exists():
+        return {}
+    seeds = {}
+    try:
+        with seeds_path.open(newline="", encoding="utf-8-sig") as f:
+            for r in csv.DictReader(f):
+                pid = (r.get("place_id") or "").strip()
+                if pid:
+                    seeds[pid] = r
+    except Exception:
+        pass
+    return seeds
+
+
 def build_queue(
     leads_path: Path = Path("leads.csv"),
     scored_path: Path = Path("scored.csv"),
     scored_v2_path: Path = Path("scored_v2.csv"),
     cache_path: Path = Path(DETAILS_CACHE_FILE),
+    seeds_path: Path = Path(\"enrich_seeds.csv\"),
 ) -> list[dict]:
     leads = _load_by_place_id(leads_path)
     scored = _load_by_place_id(scored_path)
     scored_v2 = _load_by_place_id(scored_v2_path)
     details_cache = load_details_cache(cache_path)
+    seeds = load_enrich_seeds(seeds_path)
 
     all_ids = list(dict.fromkeys([*scored_v2.keys(), *scored.keys(), *leads.keys()]))
     rows: list[dict] = []
@@ -125,8 +153,16 @@ def build_queue(
                 "builder": (s1.get("builder") or "").strip(),
                 "strong_reviews_flag": (s1.get("strong_reviews_flag") or "").strip(),
                 "low_reviews_flag": (s1.get("low_reviews_flag") or "").strip(),
-                "spam_act_status": "needs_review",
-        }
+            }
+        seed = seeds.get(pid, {})
+        abn_val = (seed.get("abn") or "").strip()
+        acn_val = extract_acn(abn_val)
+        abn_status_val = (seed.get("abn_status") or ("active" if abn_val else "")).strip()
+
+        row["abn"] = abn_val
+        row["acn"] = acn_val
+        row["abn_status"] = abn_status_val
+        row["spam_act_status"] = "needs_review" 
         row = merge_with_details_cache(row, details_cache.get(pid))
         rows.append(row)
 
