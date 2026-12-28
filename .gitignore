@@ -8,3 +8,5 @@ score.log
 data/
 scored_v2.csv
 outreach_queue_v2.csv
+
+details_cache.csv
