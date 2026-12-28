@@ -15,11 +15,11 @@ class TestRankV2(unittest.TestCase):
             scored_v2 = root / "scored_v2.csv"
 
             with leads.open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=["place_id", "name", "suburb"])
+                w = csv.DictWriter(f, fieldnames=["place_id", "source_query", "name", "suburb"])
                 w.writeheader()
-                w.writerow({"place_id": "p1", "name": "A Lead", "suburb": "Chatswood"})
-                w.writerow({"place_id": "p2", "name": "B Lead", "suburb": "Mosman"})
-                w.writerow({"place_id": "p3", "name": "Skip Lead", "suburb": "Manly"})
+                w.writerow({"place_id": "p1", "source_query": "plumber chatswood", "name": "A Lead", "suburb": "Chatswood"})
+                w.writerow({"place_id": "p2", "source_query": "electrician mosman", "name": "B Lead", "suburb": "Mosman"})
+                w.writerow({"place_id": "p3", "source_query": "roofer manly", "name": "Skip Lead", "suburb": "Manly"})
 
             with scored.open("w", newline="", encoding="utf-8") as f:
                 w = csv.DictWriter(f, fieldnames=["place_id", "partial_score", "has_site"])
@@ -38,6 +38,7 @@ class TestRankV2(unittest.TestCase):
             queue = build_queue(leads, scored, scored_v2)
             self.assertEqual([r["place_id"] for r in queue], ["p2", "p1"])
             self.assertEqual([r["rank"] for r in queue], [1, 2])
+            self.assertEqual([r["source_query"] for r in queue], ["electrician mosman", "plumber chatswood"])
             self.assertEqual(queue[0]["spam_act_status"], "needs_review")
 
 
